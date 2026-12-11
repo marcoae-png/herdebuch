@@ -4738,33 +4738,14 @@ async function journalEintragHinzufuegen(tierId) {
 
     let punktSatz = null;
     if (ereignis === "Punktierung") {
-        const treffer = bemerkung.match(/^([1-6])([1-6])([1-6])$/);
+        const treffer = bemerkung.replace(/[^1-6]/g, "").match(/^([1-6])([1-6])([1-6])$/);
         if (!treffer) {
             alert("Bitte genau drei Punktwerte von 1 bis 6 eingeben, z. B. 444 oder 555.");
             return;
         }
         punktSatz = `${treffer[1]}/${treffer[2]}/${treffer[3]}`;
-
-        try {
-            const { error } = await db
-                .from("animals")
-                .update({ punkte: punktSatz })
-                .eq("id", String(tierId));
-
-            if (error) throw error;
-
-            const tier = animals.find(t => String(t.id) === String(tierId));
-            if (tier) tier.punkte = punktSatz;
-            const punkteAnzeige = document.getElementById("editPunkte");
-            if (punkteAnzeige) punkteAnzeige.textContent = punktSatz;
-            document.getElementById("journalBemerkung").value = "";
-            document.getElementById("journalDatum").value = "";
-            render();
-        } catch (fehler) {
-            console.error("Aktuelle Punkte konnten nicht aktualisiert werden:", fehler);
-            alert("Die Punkte konnten nicht aktualisiert werden.\n\n" + (fehler.message || "Unbekannter Fehler"));
-        }
-        return;
+        // Im Journal mit Alter speichern, z. B. "Jährig · 4/4/4"
+        bemerkung = punktierungsBemerkungErstellen(tierId, punktSatz, datum);
     }
 
 
@@ -4817,6 +4798,26 @@ async function journalEintragHinzufuegen(tierId) {
             "Journal-Eintrag online gespeichert:",
             data
         );
+
+        if (punktSatz) {
+            const { data: aktualisiert, error: punkteFehler } = await db
+                .from("animals")
+                .update({ punkte: punktSatz })
+                .eq("id", String(tierId))
+                .select("id");
+
+            if (punkteFehler || !aktualisiert || aktualisiert.length === 0) {
+                console.error("Aktuelle Punkte konnten nicht aktualisiert werden:", punkteFehler);
+                alert("Die Punktierung wurde im Journal gespeichert, aber die aktuellen Punkte beim Tier konnten nicht aktualisiert werden.\n\n" +
+                    (punkteFehler?.message || "Kein Tier mit dieser Nummer gefunden oder keine Schreibberechtigung."));
+            } else {
+                const tierP = animals.find(t => String(t.id) === String(tierId));
+                if (tierP) tierP.punkte = punktSatz;
+                const punkteAnzeige = document.getElementById("editPunkte");
+                if (punkteAnzeige) punkteAnzeige.textContent = punktSatz;
+                try { render(); } catch (e) { console.error(e); }
+            }
+        }
 
         document.getElementById(
             "journalBemerkung"
