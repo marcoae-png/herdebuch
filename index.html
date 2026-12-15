@@ -160,6 +160,10 @@ header {
 }
 .toolbar button:hover { background: var(--green-800); }
 
+/* Sortierbare Spalten */
+th.sortierbar { cursor:pointer; user-select:none; white-space:nowrap; }
+th.sortierbar:hover { text-decoration:underline; }
+
 /* Historie */
 .hist-tools { display:flex; gap:8px; margin-bottom:10px; }
 .hist-tools select { flex:1; min-width:0; height:38px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
@@ -1156,8 +1160,8 @@ button.detail-action.info-action { color: #fff; background: #72a96a; border: 1px
                             <th>Zeichen</th>
                             <th>Name</th>
                             <th>Rasse</th>
-                            <th>Geb.-Dat.</th>
-                            <th>Alter</th>
+                            <th class="sortierbar" onclick="listeSortUmschalten()" title="Sortierung umkehren">Geb.-Dat.<span class="sort-pfeil"></span></th>
+                            <th class="sortierbar" onclick="listeSortUmschalten()" title="Sortierung umkehren">Alter<span class="sort-pfeil"></span></th>
                             <th>Ges.</th>
                             <th>Punkte</th>
                             <th>Vater</th>
@@ -2414,7 +2418,7 @@ function fmt(d){
     return new Date(d + "T00:00:00").toLocaleDateString("de-CH", {
         day: "2-digit",
         month: "2-digit",
-        year: "2-digit"
+        year: "numeric"
     });
 }
    
@@ -3090,7 +3094,7 @@ function renderYears() {
 }
    
 
-function filtered(){let q=document.getElementById('search').value.toLowerCase(),sex=document.getElementById('sexFilter').value,yr=document.getElementById('yearFilter').value;return animals.filter(a=>(!q||String(a.id||'').toLowerCase().startsWith(q)||String(a.name||'').toLowerCase().startsWith(q)||(q.length>=3&&[a.id,a.name,a.vater,a.mutter,a.zeichen].join(' ').toLowerCase().includes(q)))&&(!sex||a.geschlecht==sex)&&(!yr||a.geb.startsWith(yr)))}function render(){renderYears();let l=filtered();document.getElementById('animalBody').innerHTML=l.map(a=>`<tr class="${String(selectedId) === String(a.id) ? 'selected' : ''}" onclick="selectAnimal('${a.id}')"><td class="link">${a.id}</td><td>${a.zeichen}</td><td><b>${a.name}</b></td><td>${a.rasse}</td>
+function filtered(){let q=document.getElementById('search').value.toLowerCase(),sex=document.getElementById('sexFilter').value,yr=document.getElementById('yearFilter').value;return animals.filter(a=>(!q||String(a.id||'').toLowerCase().startsWith(q)||String(a.name||'').toLowerCase().startsWith(q)||(q.length>=3&&[a.id,a.name,a.vater,a.mutter,a.zeichen].join(' ').toLowerCase().includes(q)))&&(!sex||a.geschlecht==sex)&&(!yr||a.geb.startsWith(yr))).sort(listeSortierer)}let listeAelteresZuerst=true;function listeSortierer(x,y){const gx=String(x.geb||''),gy=String(y.geb||'');if(!gx&&!gy)return String(x.id).localeCompare(String(y.id));if(!gx)return 1;if(!gy)return -1;const d=gx.localeCompare(gy);return (listeAelteresZuerst?d:-d)||String(x.id).localeCompare(String(y.id))}function listeSortUmschalten(){listeAelteresZuerst=!listeAelteresZuerst;render()}function render(){document.querySelectorAll('.sort-pfeil').forEach(e=>e.textContent=listeAelteresZuerst?' ▼':' ▲');renderYears();let l=filtered();document.getElementById('animalBody').innerHTML=l.map(a=>`<tr class="${String(selectedId) === String(a.id) ? 'selected' : ''}" onclick="selectAnimal('${a.id}')"><td class="link">${a.id}</td><td>${a.zeichen}</td><td><b>${a.name}</b></td><td>${a.rasse}</td>
 <td>${fmt(a.geb)}</td><td>${age(a.geb)}</td>
 
 <td>${a.geschlecht}</td><td>${a.punkte||'-'}</td><td>${parent(a.vater)}</td><td>${parent(a.mutter)}</td>
