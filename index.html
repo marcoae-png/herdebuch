@@ -5232,6 +5232,22 @@ function punktVerlaufHTML(tier) {
    LÄMMER-FELDER
    ========================================================= */
 
+/* Vorschlag für die Orig.-Nr. der Lämmer: nächste freie Nummer von CH21225446 bis CH21225498 */
+const OHRMARKE_VON = 21225446, OHRMARKE_BIS = 21225498;
+function ohrmarkenVorschlaege(anzahl) {
+    const belegt = new Set();
+    (animals || []).forEach(t => {
+        [t.id, t.vater, t.mutter].forEach(w => {
+            const m = String(w || "").match(/(?:CH)?\s*(\d{4})\.?(\d{4})\b/i);
+            if (m) belegt.add(Number(m[1] + m[2]));
+        });
+    });
+    const res = [];
+    for (let n = OHRMARKE_VON; n <= OHRMARKE_BIS && res.length < anzahl; n++) {
+        if (!belegt.has(n)) res.push(String(n).slice(0, 4) + "." + String(n).slice(4));
+    }
+    return res;
+}
 function buildLambFields() {
 
     const count = Number(
@@ -5244,6 +5260,7 @@ function buildLambFields() {
     if (!container) return;
 
     container.innerHTML = '';
+    const vorschlaege = ohrmarkenVorschlaege(count);
 
     for (let i = 1; i <= count; i++) {
 
@@ -5261,7 +5278,7 @@ function buildLambFields() {
                 '<label>' +
                     'Orig.-Nr.' +
                     '<input type="text" ' +
-                    'name="lamb_id_' + i + '" required>' +
+                    'name="lamb_id_' + i + '" value="' + (vorschlaege[i - 1] || '') + '" required>' +
                 '</label>' +
 
                 '<label>' +
