@@ -1749,13 +1749,40 @@ function historieSchreiben(liste) {
         eintraege.forEach(e => { Promise.resolve(ref.push(fbPlain(e))).catch(err => { historieFehler = err && err.message ? err.message : String(err); console.warn("Historie nicht gespeichert:", err); }); });
     } catch (e) { console.warn("Historie nicht gespeichert:", e); }
 }
+let historieLadeFehler = "";
+async function historieLadeRest() {
+    let url = FIREBASE_CONFIG.databaseURL.replace(/\/$/, "") + "/_meta/historie.json?orderBy=%22%24key%22&limitToLast=500";
+    try {
+        const u = firebase.auth().currentUser;
+        if (u) url += "&auth=" + encodeURIComponent(await u.getIdToken());
+    } catch (e) { /* ohne Anmeldung weiter */ }
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = setTimeout(() => ctrl && ctrl.abort(), 10000);
+    try {
+        const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
+        const data = await res.json().catch(() => null);
+        if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
+        const rows = [];
+        if (data && typeof data === "object") Object.keys(data).sort().forEach(k => { const v = data[k]; if (v && typeof v === "object") rows.push(v); });
+        return rows;
+    } finally { clearTimeout(timer); }
+}
 async function historieLaden() {
+    historieLadeFehler = "";
+    /* Anmeldung abwarten (auf dem Handy oft langsamer) */
+    try { if (typeof fbAuthReady !== "undefined") await fbAuthReady; } catch (e) { /* weiter */ }
+    let rows = null;
     try {
         const snap = await fbMitTimeout(fbDb.ref("_meta/historie").orderByKey().limitToLast(500).get(), 7000, "Zeitüberschreitung");
-        const rows = [];
+        rows = [];
         snap.forEach(c => { const v = c.val(); if (v && typeof v === "object") rows.push(v); });
-        if (rows.length) return { rows, quelle: "Firebase" };
-    } catch (e) { console.warn("Historie laden:", e); }
+    } catch (e) {
+        console.warn("Historie laden (SDK):", e);
+        /* Ersatzweg wie bei den Tierdaten: normale HTTPS-Anfrage */
+        try { rows = await historieLadeRest(); }
+        catch (e2) { console.warn("Historie laden (REST):", e2); historieLadeFehler = (e && e.message ? e.message : "SDK-Fehler") + " / " + (e2 && e2.message ? e2.message : e2); }
+    }
+    if (rows && rows.length) return { rows, quelle: "Firebase" };
     try { return { rows: JSON.parse(localStorage.getItem(HIST_LOKAL_KEY) || "[]"), quelle: "dieses Gerät" }; }
     catch (e) { return { rows: [], quelle: "dieses Gerät" }; }
 }
@@ -1813,6 +1840,7 @@ async function historieOeffnen() {
     const res = await historieLaden();
     historieDaten = res.rows;
     document.getElementById("historieQuelle").textContent = "Tiere und Journal · gespeichert auf: " + res.quelle + " · " + res.rows.length + " Einträge" + (historieFehler ? " · ⚠ Firebase hat das Speichern abgelehnt (" + historieFehler + "), Einträge bleiben nur auf diesem Gerät" : "");
+    if (historieLadeFehler) document.getElementById("historieQuelle").textContent += " · ⚠ Firebase konnte nicht geladen werden (" + historieLadeFehler + ")";
     historieZeichnen();
 }
 function historieSchliessen() { const m = document.getElementById("historieModal"); if (m) m.classList.remove("show"); }
