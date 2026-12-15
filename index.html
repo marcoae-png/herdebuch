@@ -1081,7 +1081,8 @@ button.detail-action.info-action { color: #fff; background: #72a96a; border: 1px
 
         <select id="sexFilter" onchange="render()">
             <option value="">Alle Geschlechter</option>
-            <option value="F">Mutterschafe</option>
+            <option value="F">Mutterschafe (mit Ablammung)</option>
+            <option value="FJ">Weibliche Jungtiere (ohne Ablammung)</option>
             <option value="M">Widder</option>
         </select>
 
@@ -3094,7 +3095,7 @@ function renderYears() {
 }
    
 
-function filtered(){let q=document.getElementById('search').value.toLowerCase(),sex=document.getElementById('sexFilter').value,yr=document.getElementById('yearFilter').value;return animals.filter(a=>(!q||String(a.id||'').toLowerCase().startsWith(q)||String(a.name||'').toLowerCase().startsWith(q)||(q.length>=3&&[a.id,a.name,a.vater,a.mutter,a.zeichen].join(' ').toLowerCase().includes(q)))&&(!sex||a.geschlecht==sex)&&(!yr||a.geb.startsWith(yr))).sort(listeSortierer)}let listeAelteresZuerst=true;function listeSortierer(x,y){const gx=String(x.geb||''),gy=String(y.geb||'');if(!gx&&!gy)return String(x.id).localeCompare(String(y.id));if(!gx)return 1;if(!gy)return -1;const d=gx.localeCompare(gy);return (listeAelteresZuerst?d:-d)||String(x.id).localeCompare(String(y.id))}function listeSortUmschalten(){listeAelteresZuerst=!listeAelteresZuerst;render()}function render(){document.querySelectorAll('.sort-pfeil').forEach(e=>e.textContent=listeAelteresZuerst?' ▼':' ▲');renderYears();let l=filtered();document.getElementById('animalBody').innerHTML=l.map(a=>`<tr class="${String(selectedId) === String(a.id) ? 'selected' : ''}" onclick="selectAnimal('${a.id}')"><td class="link">${a.id}</td><td>${a.zeichen}</td><td><b>${a.name}</b></td><td>${a.rasse}</td>
+function filtered(){let q=document.getElementById('search').value.toLowerCase(),sex=document.getElementById('sexFilter').value,yr=document.getElementById('yearFilter').value;return animals.filter(a=>(!q||String(a.id||'').toLowerCase().startsWith(q)||String(a.name||'').toLowerCase().startsWith(q)||(q.length>=3&&[a.id,a.name,a.vater,a.mutter,a.zeichen].join(' ').toLowerCase().includes(q)))&&geschlechtPasst(a,sex)&&(!yr||a.geb.startsWith(yr))).sort(listeSortierer)}function muetterMitNachkommen(){const m=new Set();const f=t=>{const id=String(t.mutter||'').trim().split(/\s+/)[0];if(id)m.add(id)};(typeof sheepOnlineNachkommen!=='undefined'?sheepOnlineNachkommen:[]).forEach(f);animals.forEach(f);return m}function geschlechtPasst(a,sex){if(!sex)return true;if(sex==='M')return a.geschlecht==='M';if(a.geschlecht!=='F')return false;const hat=muetterMitNachkommen().has(String(a.id));return sex==='F'?hat:!hat}let listeAelteresZuerst=true;function listeSortierer(x,y){const gx=String(x.geb||''),gy=String(y.geb||'');if(!gx&&!gy)return String(x.id).localeCompare(String(y.id));if(!gx)return 1;if(!gy)return -1;const d=gx.localeCompare(gy);return (listeAelteresZuerst?d:-d)||String(x.id).localeCompare(String(y.id))}function listeSortUmschalten(){listeAelteresZuerst=!listeAelteresZuerst;render()}function render(){document.querySelectorAll('.sort-pfeil').forEach(e=>e.textContent=listeAelteresZuerst?' ▼':' ▲');renderYears();let l=filtered();document.getElementById('animalBody').innerHTML=l.map(a=>`<tr class="${String(selectedId) === String(a.id) ? 'selected' : ''}" onclick="selectAnimal('${a.id}')"><td class="link">${a.id}</td><td>${a.zeichen}</td><td><b>${a.name}</b></td><td>${a.rasse}</td>
 <td>${fmt(a.geb)}</td><td>${age(a.geb)}</td>
 
 <td>${a.geschlecht}</td><td>${a.punkte||'-'}</td><td>${parent(a.vater)}</td><td>${parent(a.mutter)}</td>
@@ -3115,7 +3116,7 @@ function filtered(){let q=document.getElementById('search').value.toLowerCase(),
 
 
 
-</tr>`).join('')||'<tr><td colspan="11" class="empty">Keine Tiere gefunden.</td></tr>';count.textContent=animals.length;female.textContent=animals.filter(a=>a.geschlecht=='F').length;male.textContent=animals.filter(a=>a.geschlecht=='M').length;years.textContent=new Set(animals.map(a=>a.geb.slice(0,4))).size;render40DayReminder()}
+</tr>`).join('')||'<tr><td colspan="11" class="empty">Keine Tiere gefunden.</td></tr>';count.textContent=animals.length;female.textContent=animals.filter(a=>geschlechtPasst(a,'F')).length;male.textContent=animals.filter(a=>a.geschlecht=='M').length;years.textContent=new Set(animals.map(a=>a.geb.slice(0,4))).size;render40DayReminder()}
 
 function render40DayReminder() {
     const box = document.getElementById("weigh40Reminder");
