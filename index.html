@@ -1740,6 +1740,7 @@ function historieEintrag(tabelle, aktion, alt, neu) {
         const snap = {};
         Object.keys(basis).forEach(f => { if (!ignor.has(f) && wert(basis[f]) !== null) snap[f] = wert(basis[f]); });
         e.daten = snap;
+        if (aktion === "neu" && tabelle === "animals" && historieNaechsteGeburt) e.geburt = true;
         if (aktion === "geloescht" && tabelle === "animals" && historieNaechsterGrund) e.grund = historieNaechsterGrund;
     }
     return e;
@@ -1797,6 +1798,7 @@ function historieEsc(t) { return String(t == null ? "" : t).replace(/[&<>"']/g, 
 let historieDaten = [];
 let historieFehler = "";
 let historieNaechsterGrund = "";
+let historieNaechsteGeburt = false;
 function abgangGrundFragen(tier) {
     return new Promise(resolve => {
         const alt = document.getElementById("abgangModal");
@@ -1837,14 +1839,14 @@ function historieZeichnen() {
         } else {
             detail = '<div class="hist-nix">Keine Details gespeichert (Eintrag stammt evtl. aus einer älteren Version).</div>';
         }
-        html += '<div class="hist-item"><div class="hist-head"><span class="hist-badge ' + historieEsc(e.aktion) + '">' + historieEsc(badge[e.aktion] || e.aktion) + '</span><strong>' + historieEsc(e.label) + '</strong>' + (e.grund ? '<span class="hist-grund">' + historieEsc(e.grund) + '</span>' : '') + '<span class="hist-zeit">' + historieEsc(HIST_TABELLEN[e.tabelle] || "") + " · " + d.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + '</span></div>' + detail + '</div>';
+        html += '<div class="hist-item"><div class="hist-head"><span class="hist-badge ' + historieEsc(e.aktion) + '">' + historieEsc((e.aktion === "neu" && (e.geburt || (e.tabelle === "tier_journal" && e.daten && /geburt/i.test(e.daten.ereignis || "")))) ? "Geburt" : (badge[e.aktion] || e.aktion)) + '</span><strong>' + historieEsc(e.label) + '</strong>' + (e.grund ? '<span class="hist-grund">' + historieEsc(e.grund) + '</span>' : '') + '<span class="hist-zeit">' + historieEsc(HIST_TABELLEN[e.tabelle] || "") + " · " + d.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + '</span></div>' + detail + '</div>';
     });
     box.innerHTML = html;
 }
 async function historieOeffnen() {
     let modal = document.getElementById("historieModal");
     if (!modal) {
-        document.body.insertAdjacentHTML("beforeend", '<div id="historieModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="historieTitel" onclick="if(event.target===this)historieSchliessen()"><div class="modal-box"><div class="info-modal-head"><h2 id="historieTitel">Historie</h2><button type="button" class="info-modal-close" aria-label="Historie schliessen" onclick="historieSchliessen()">×</button></div><div class="hist-tools"><select id="historieFilter" onchange="historieZeichnen()"><option value="">Alles</option><option value="neu">Nur neu erfasst</option><option value="geaendert">Nur geändert</option><option value="geloescht">Nur gelöscht</option></select></div><p class="rearing-note" id="historieQuelle"></p><div id="historieListe" class="hist-list"></div></div></div>');
+        document.body.insertAdjacentHTML("beforeend", '<div id="historieModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="historieTitel" onclick="if(event.target===this)historieSchliessen()"><div class="modal-box"><div class="info-modal-head"><h2 id="historieTitel">Historie</h2><button type="button" class="info-modal-close" aria-label="Historie schliessen" onclick="historieSchliessen()">×</button></div><div class="hist-tools"><select id="historieFilter" onchange="historieZeichnen()"><option value="">Alles</option><option value="neu">Nur neu erfasst / Geburt</option><option value="geaendert">Nur geändert</option><option value="geloescht">Nur gelöscht</option></select></div><p class="rearing-note" id="historieQuelle"></p><div id="historieListe" class="hist-list"></div></div></div>');
         modal = document.getElementById("historieModal");
     }
     modal.classList.add("show");
@@ -5623,10 +5625,13 @@ document
                 });
 
 
-            const { error } =
-                await db
+            historieNaechsteGeburt = true;
+            let error;
+            try {
+                ({ error } = await db
                     .from("animals")
-                    .insert(supabaseDaten);
+                    .insert(supabaseDaten));
+            } finally { historieNaechsteGeburt = false; }
 
 
             if (error) {
