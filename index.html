@@ -1694,6 +1694,7 @@ const HIST_LOKAL_KEY = "herdebuch_historie_v1";
 function historieEintrag(tabelle, aktion, alt, neu) {
     if (!HIST_TABELLEN[tabelle]) return null;
     const ignor = new Set(["geaendert_am", "erstellt_am", "_key"]);
+    if (aktion === "geloescht" && tabelle === "animals" && historieNaechsterGrund === "Ohne Grund") return null;
     const basis = alt || neu || {};
     const e = { ts: new Date().toISOString(), tabelle, aktion, id: String(basis.id != null ? basis.id : ""), label: "" };
     if (tabelle === "animals") e.label = (basis.name ? basis.name + " · " : "") + (basis.id || "");
@@ -1746,7 +1747,7 @@ function abgangGrundFragen(tier) {
     return new Promise(resolve => {
         const alt = document.getElementById("abgangModal");
         if (alt) alt.remove();
-        document.body.insertAdjacentHTML("beforeend", '<div id="abgangModal" class="modal show" role="dialog" aria-modal="true"><div class="modal-box"><h2>Tier entfernen</h2><p class="modal-intro"><strong>' + historieEsc((tier.name ? tier.name + " · " : "") + tier.id) + '</strong><br>Warum wird das Tier entfernt?</p><div class="abgang-grund"><label><input type="radio" name="abgangGrund" value="Verkauft"> Verkauft</label><label><input type="radio" name="abgangGrund" value="Geschlachtet"> Geschlachtet</label><label><input type="radio" name="abgangGrund" value="Verendet"> Verendet</label></div><p class="rearing-note">Das Tier wird aus dem Herdebuch gelöscht. Der Grund bleibt in der Historie sichtbar.</p><div class="abgang-knoepfe"><button type="button" id="abgangAbbrechen">Abbrechen</button><button type="button" id="abgangOk" disabled>Entfernen</button></div></div></div>');
+        document.body.insertAdjacentHTML("beforeend", '<div id="abgangModal" class="modal show" role="dialog" aria-modal="true"><div class="modal-box"><h2>Tier entfernen</h2><p class="modal-intro"><strong>' + historieEsc((tier.name ? tier.name + " · " : "") + tier.id) + '</strong><br>Warum wird das Tier entfernt?</p><div class="abgang-grund"><label><input type="radio" name="abgangGrund" value="Verkauft"> Verkauft</label><label><input type="radio" name="abgangGrund" value="Geschlachtet"> Geschlachtet</label><label><input type="radio" name="abgangGrund" value="Verendet"> Verendet</label><label><input type="radio" name="abgangGrund" value="Ohne Grund"> Ohne Grund löschen (nicht in der Historie)</label></div><p class="rearing-note">Das Tier wird aus dem Herdebuch gelöscht. Mit Grund erscheint das Tier in der Historie, «Ohne Grund» hinterlässt dort keinen Eintrag.</p><div class="abgang-knoepfe"><button type="button" id="abgangAbbrechen">Abbrechen</button><button type="button" id="abgangOk" disabled>Entfernen</button></div></div></div>');
         const m = document.getElementById("abgangModal");
         const ok = document.getElementById("abgangOk");
         const zu = wert => { m.remove(); resolve(wert); };
@@ -5716,7 +5717,7 @@ window.tierEntfernen = async function(id) {
 
     render();
 
-    alert("Das Tier wurde als «" + grund + "» entfernt.");
+    alert(grund === "Ohne Grund" ? "Das Tier wurde entfernt." : "Das Tier wurde als «" + grund + "» entfernt.");
 };
 
 
