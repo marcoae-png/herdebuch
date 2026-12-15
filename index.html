@@ -173,6 +173,14 @@ header {
 .hist-badge.geloescht { background:#b3261e; }
 .hist-item ul { margin:6px 0 0; padding-left:18px; color:#405244; font-size:13px; }
 .hist-item s { color:#8a6d6d; }
+.hist-grund { padding:1px 8px; border-radius:99px; font-size:12px; font-weight:700; color:#7a1d17; background:#f8dcd9; }
+.abgang-grund { display:grid; gap:8px; margin:12px 0; }
+.abgang-grund label { display:flex; align-items:center; gap:10px; padding:11px 12px; background:#f8faf6; border:1px solid var(--line); border-radius:8px; font-size:16px; font-weight:600; cursor:pointer; }
+.abgang-grund input { width:20px; height:20px; margin:0; }
+.abgang-knoepfe { display:flex; gap:10px; justify-content:flex-end; margin-top:14px; }
+.abgang-knoepfe button { min-height:42px; padding:8px 16px; border:0; border-radius:8px; color:#fff; background:#b3261e; }
+.abgang-knoepfe #abgangAbbrechen { color:var(--green-900); background:var(--green-100); border:1px solid var(--line); }
+.abgang-knoepfe button:disabled { opacity:.45; cursor:not-allowed; }
 .hist-leer { padding:18px 4px; color:var(--muted); text-align:center; }
 
 /* Tabelle */
@@ -1704,6 +1712,7 @@ function historieEintrag(tabelle, aktion, alt, neu) {
         const snap = {};
         Object.keys(basis).forEach(f => { if (!ignor.has(f) && wert(basis[f]) !== null) snap[f] = wert(basis[f]); });
         e.daten = snap;
+        if (aktion === "geloescht" && tabelle === "animals" && historieNaechsterGrund) e.grund = historieNaechsterGrund;
     }
     return e;
 }
@@ -1732,6 +1741,21 @@ async function historieLaden() {
 function historieEsc(t) { return String(t == null ? "" : t).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c])); }
 let historieDaten = [];
 let historieFehler = "";
+let historieNaechsterGrund = "";
+function abgangGrundFragen(tier) {
+    return new Promise(resolve => {
+        const alt = document.getElementById("abgangModal");
+        if (alt) alt.remove();
+        document.body.insertAdjacentHTML("beforeend", '<div id="abgangModal" class="modal show" role="dialog" aria-modal="true"><div class="modal-box"><h2>Tier entfernen</h2><p class="modal-intro"><strong>' + historieEsc((tier.name ? tier.name + " · " : "") + tier.id) + '</strong><br>Warum wird das Tier entfernt?</p><div class="abgang-grund"><label><input type="radio" name="abgangGrund" value="Verkauft"> Verkauft</label><label><input type="radio" name="abgangGrund" value="Geschlachtet"> Geschlachtet</label><label><input type="radio" name="abgangGrund" value="Verendet"> Verendet</label></div><p class="rearing-note">Das Tier wird aus dem Herdebuch gelöscht. Der Grund bleibt in der Historie sichtbar.</p><div class="abgang-knoepfe"><button type="button" id="abgangAbbrechen">Abbrechen</button><button type="button" id="abgangOk" disabled>Entfernen</button></div></div></div>');
+        const m = document.getElementById("abgangModal");
+        const ok = document.getElementById("abgangOk");
+        const zu = wert => { m.remove(); resolve(wert); };
+        m.querySelectorAll('input[name="abgangGrund"]').forEach(r => r.addEventListener("change", () => { ok.disabled = false; }));
+        ok.addEventListener("click", () => { const g = m.querySelector('input[name="abgangGrund"]:checked'); zu(g ? g.value : null); });
+        document.getElementById("abgangAbbrechen").addEventListener("click", () => zu(null));
+        m.addEventListener("click", ev => { if (ev.target === m) zu(null); });
+    });
+}
 function historieZeichnen() {
     const filter = document.getElementById("historieFilter").value;
     const box = document.getElementById("historieListe");
@@ -1756,7 +1780,7 @@ function historieZeichnen() {
         } else if (e.daten) {
             detail = "<ul>" + Object.keys(e.daten).map(f => "<li><b>" + historieEsc(feld(f)) + ":</b> " + historieEsc(e.daten[f]) + "</li>").join("") + "</ul>";
         }
-        html += '<div class="hist-item"><div class="hist-head"><span class="hist-badge ' + historieEsc(e.aktion) + '">' + historieEsc(badge[e.aktion] || e.aktion) + '</span><strong>' + historieEsc(e.label) + '</strong><span class="hist-zeit">' + historieEsc(HIST_TABELLEN[e.tabelle] || "") + " · " + d.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + '</span></div>' + detail + '</div>';
+        html += '<div class="hist-item"><div class="hist-head"><span class="hist-badge ' + historieEsc(e.aktion) + '">' + historieEsc(badge[e.aktion] || e.aktion) + '</span><strong>' + historieEsc(e.label) + '</strong>' + (e.grund ? '<span class="hist-grund">' + historieEsc(e.grund) + '</span>' : '') + '<span class="hist-zeit">' + historieEsc(HIST_TABELLEN[e.tabelle] || "") + " · " + d.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + '</span></div>' + detail + '</div>';
     });
     box.innerHTML = html + frueherHtml;
 }
@@ -5653,20 +5677,20 @@ window.tierEntfernen = async function(id) {
         return;
     }
 
-    const bestaetigt = confirm(
-        "Möchtest du dieses Tier wirklich entfernen?\n\n" +
-        tier.id + " – " + tier.name +
-        "\n\nDieser Vorgang kann nicht rückgängig gemacht werden."
-    );
+    const grund = await abgangGrundFragen(tier);
 
-    if (!bestaetigt) {
+    if (!grund) {
         return;
     }
+
+    historieNaechsterGrund = grund;
 
     const { error } = await db
         .from("animals")
         .delete()
         .eq("id", tier.id);
+
+    historieNaechsterGrund = "";
 
     if (error) {
         console.error("Fehler beim Löschen:", error);
@@ -5692,7 +5716,7 @@ window.tierEntfernen = async function(id) {
 
     render();
 
-    alert("Das Tier wurde erfolgreich entfernt.");
+    alert("Das Tier wurde als «" + grund + "» entfernt.");
 };
 
 
