@@ -185,13 +185,6 @@ th.sortierbar:hover { text-decoration:underline; }
 .abgang-knoepfe button { min-height:42px; padding:8px 16px; border:0; border-radius:8px; color:#fff; background:#b3261e; }
 .abgang-knoepfe #abgangAbbrechen { color:var(--green-900); background:var(--green-100); border:1px solid var(--line); }
 .abgang-knoepfe button:disabled { opacity:.45; cursor:not-allowed; }
-.hist-diff { width:100%; margin-top:6px; border-collapse:collapse; font-size:13px; }
-.hist-diff th { text-align:left; color:var(--muted); font-weight:700; font-size:11px; padding:2px 6px; }
-.hist-diff td { padding:4px 6px; border-top:1px solid var(--line); vertical-align:top; word-break:break-word; }
-.hist-diff td.alt { color:#8a3b34; text-decoration:line-through; }
-.hist-diff td.neu { color:var(--green-800); font-weight:700; }
-.hist-nix { color:var(--muted); font-style:italic; font-size:12px; }
-.hist-kurz { color:var(--muted); font-size:12px; }
 .hist-leer { padding:18px 4px; color:var(--muted); text-align:center; }
 
 /* Tabelle */
@@ -512,6 +505,7 @@ button.detail-action.info-action { color: #fff; background: #72a96a; border: 1px
 .linear-score-button:focus-visible { outline:3px solid #9bcf62; outline-offset:2px; }
 .linear-score-label { color:var(--green-800); font-size:14px; font-weight:700; }
 .linear-score-value { color:var(--green-900); font-size:42px; line-height:1; font-weight:800; letter-spacing:-1px; }
+.linear-score-max { margin-top: 6px; color: var(--green-800); font-size: 12px; line-height: 1.4; }
 .linear-score-date { color:var(--muted); font-size:13px; text-align:right; }
 .linear-info { margin-top: 14px; padding: 14px; background: #fbfdf9; border: 1px solid var(--line); border-radius: 10px; }
 .linear-variations { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 12px; }
@@ -1740,7 +1734,6 @@ function historieEintrag(tabelle, aktion, alt, neu) {
         const snap = {};
         Object.keys(basis).forEach(f => { if (!ignor.has(f) && wert(basis[f]) !== null) snap[f] = wert(basis[f]); });
         e.daten = snap;
-        if (aktion === "neu" && tabelle === "animals" && historieNaechsteGeburt) e.geburt = true;
         if (aktion === "geloescht" && tabelle === "animals" && historieNaechsterGrund) e.grund = historieNaechsterGrund;
     }
     return e;
@@ -1757,40 +1750,13 @@ function historieSchreiben(liste) {
         eintraege.forEach(e => { Promise.resolve(ref.push(fbPlain(e))).catch(err => { historieFehler = err && err.message ? err.message : String(err); console.warn("Historie nicht gespeichert:", err); }); });
     } catch (e) { console.warn("Historie nicht gespeichert:", e); }
 }
-let historieLadeFehler = "";
-async function historieLadeRest() {
-    let url = FIREBASE_CONFIG.databaseURL.replace(/\/$/, "") + "/_meta/historie.json?orderBy=%22%24key%22&limitToLast=500";
-    try {
-        const u = firebase.auth().currentUser;
-        if (u) url += "&auth=" + encodeURIComponent(await u.getIdToken());
-    } catch (e) { /* ohne Anmeldung weiter */ }
-    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-    const timer = setTimeout(() => ctrl && ctrl.abort(), 10000);
-    try {
-        const res = await fetch(url, ctrl ? { signal: ctrl.signal } : undefined);
-        const data = await res.json().catch(() => null);
-        if (!res.ok) throw new Error((data && data.error) || ("HTTP " + res.status));
-        const rows = [];
-        if (data && typeof data === "object") Object.keys(data).sort().forEach(k => { const v = data[k]; if (v && typeof v === "object") rows.push(v); });
-        return rows;
-    } finally { clearTimeout(timer); }
-}
 async function historieLaden() {
-    historieLadeFehler = "";
-    /* Anmeldung abwarten (auf dem Handy oft langsamer) */
-    try { if (typeof fbAuthReady !== "undefined") await fbAuthReady; } catch (e) { /* weiter */ }
-    let rows = null;
     try {
         const snap = await fbMitTimeout(fbDb.ref("_meta/historie").orderByKey().limitToLast(500).get(), 7000, "Zeitüberschreitung");
-        rows = [];
+        const rows = [];
         snap.forEach(c => { const v = c.val(); if (v && typeof v === "object") rows.push(v); });
-    } catch (e) {
-        console.warn("Historie laden (SDK):", e);
-        /* Ersatzweg wie bei den Tierdaten: normale HTTPS-Anfrage */
-        try { rows = await historieLadeRest(); }
-        catch (e2) { console.warn("Historie laden (REST):", e2); historieLadeFehler = (e && e.message ? e.message : "SDK-Fehler") + " / " + (e2 && e2.message ? e2.message : e2); }
-    }
-    if (rows && rows.length) return { rows, quelle: "Firebase" };
+        if (rows.length) return { rows, quelle: "Firebase" };
+    } catch (e) { console.warn("Historie laden:", e); }
     try { return { rows: JSON.parse(localStorage.getItem(HIST_LOKAL_KEY) || "[]"), quelle: "dieses Gerät" }; }
     catch (e) { return { rows: [], quelle: "dieses Gerät" }; }
 }
@@ -1798,7 +1764,6 @@ function historieEsc(t) { return String(t == null ? "" : t).replace(/[&<>"']/g, 
 let historieDaten = [];
 let historieFehler = "";
 let historieNaechsterGrund = "";
-let historieNaechsteGeburt = false;
 function abgangGrundFragen(tier) {
     return new Promise(resolve => {
         const alt = document.getElementById("abgangModal");
@@ -1825,28 +1790,23 @@ function historieZeichnen() {
         const d = new Date(e.ts);
         const tagText = d.toLocaleDateString("de-CH", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
         if (tagText !== tag) { tag = tagText; html += '<div class="hist-day">' + historieEsc(tagText) + '</div>'; }
-        let detail = "", kurz = "";
-        const leer = '<i class="hist-nix">leer</i>';
+        let detail = "";
         if (e.aktion === "geaendert" && e.aenderungen) {
-            const fs = Object.keys(e.aenderungen);
-            kurz = fs.map(f => feld(f)).join(", ");
-            detail = '<table class="hist-diff"><tr><th>Feld</th><th>Vorher</th><th>Nachher</th></tr>' + fs.map(f => {
-                const c = e.aenderungen[f] || {};
-                return "<tr><td>" + historieEsc(feld(f)) + '</td><td class="alt">' + (c.alt == null ? leer : historieEsc(c.alt)) + '</td><td class="neu">' + (c.neu == null ? leer : historieEsc(c.neu)) + "</td></tr>";
-            }).join("") + "</table>";
-        } else if (e.daten && Object.keys(e.daten).length) {
+            detail = "<ul>" + Object.keys(e.aenderungen).map(f => {
+                const c = e.aenderungen[f];
+                return "<li><b>" + historieEsc(feld(f)) + ":</b> <s>" + historieEsc(c.alt == null ? "leer" : c.alt) + "</s> → " + historieEsc(c.neu == null ? "leer" : c.neu) + "</li>";
+            }).join("") + "</ul>";
+        } else if (e.daten) {
             detail = "<ul>" + Object.keys(e.daten).map(f => "<li><b>" + historieEsc(feld(f)) + ":</b> " + historieEsc(e.daten[f]) + "</li>").join("") + "</ul>";
-        } else {
-            detail = '<div class="hist-nix">Keine Details gespeichert (Eintrag stammt evtl. aus einer älteren Version).</div>';
         }
-        html += '<div class="hist-item"><div class="hist-head"><span class="hist-badge ' + historieEsc(e.aktion) + '">' + historieEsc((e.aktion === "neu" && (e.geburt || (e.tabelle === "tier_journal" && e.daten && /geburt/i.test(e.daten.ereignis || "")))) ? "Geburt" : (badge[e.aktion] || e.aktion)) + '</span><strong>' + historieEsc(e.label) + '</strong>' + (e.grund ? '<span class="hist-grund">' + historieEsc(e.grund) + '</span>' : '') + '<span class="hist-zeit">' + historieEsc(HIST_TABELLEN[e.tabelle] || "") + " · " + d.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + '</span></div>' + detail + '</div>';
+        html += '<div class="hist-item"><div class="hist-head"><span class="hist-badge ' + historieEsc(e.aktion) + '">' + historieEsc(badge[e.aktion] || e.aktion) + '</span><strong>' + historieEsc(e.label) + '</strong>' + (e.grund ? '<span class="hist-grund">' + historieEsc(e.grund) + '</span>' : '') + '<span class="hist-zeit">' + historieEsc(HIST_TABELLEN[e.tabelle] || "") + " · " + d.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + '</span></div>' + detail + '</div>';
     });
     box.innerHTML = html;
 }
 async function historieOeffnen() {
     let modal = document.getElementById("historieModal");
     if (!modal) {
-        document.body.insertAdjacentHTML("beforeend", '<div id="historieModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="historieTitel" onclick="if(event.target===this)historieSchliessen()"><div class="modal-box"><div class="info-modal-head"><h2 id="historieTitel">Historie</h2><button type="button" class="info-modal-close" aria-label="Historie schliessen" onclick="historieSchliessen()">×</button></div><div class="hist-tools"><select id="historieFilter" onchange="historieZeichnen()"><option value="">Alles</option><option value="neu">Nur neu erfasst / Geburt</option><option value="geaendert">Nur geändert</option><option value="geloescht">Nur gelöscht</option></select></div><p class="rearing-note" id="historieQuelle"></p><div id="historieListe" class="hist-list"></div></div></div>');
+        document.body.insertAdjacentHTML("beforeend", '<div id="historieModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="historieTitel" onclick="if(event.target===this)historieSchliessen()"><div class="modal-box"><div class="info-modal-head"><h2 id="historieTitel">Historie</h2><button type="button" class="info-modal-close" aria-label="Historie schliessen" onclick="historieSchliessen()">×</button></div><div class="hist-tools"><select id="historieFilter" onchange="historieZeichnen()"><option value="">Alles</option><option value="neu">Nur neu erfasst</option><option value="geaendert">Nur geändert</option><option value="geloescht">Nur gelöscht</option></select></div><p class="rearing-note" id="historieQuelle"></p><div id="historieListe" class="hist-list"></div></div></div>');
         modal = document.getElementById("historieModal");
     }
     modal.classList.add("show");
@@ -1854,7 +1814,6 @@ async function historieOeffnen() {
     const res = await historieLaden();
     historieDaten = res.rows;
     document.getElementById("historieQuelle").textContent = "Tiere und Journal · gespeichert auf: " + res.quelle + " · " + res.rows.length + " Einträge" + (historieFehler ? " · ⚠ Firebase hat das Speichern abgelehnt (" + historieFehler + "), Einträge bleiben nur auf diesem Gerät" : "");
-    if (historieLadeFehler) document.getElementById("historieQuelle").textContent += " · ⚠ Firebase konnte nicht geladen werden (" + historieLadeFehler + ")";
     historieZeichnen();
 }
 function historieSchliessen() { const m = document.getElementById("historieModal"); if (m) m.classList.remove("show"); }
@@ -3808,6 +3767,7 @@ function tierAufzuchtindexRanglisteSchliessen() {
     <span>Punkte</span>
     <span id="editPunkte">${a.punkte || '-'}</span>
     <small id="punkteVerlauf" class="points-history">${punktVerlaufHTML(a)}</small>
+    <small id="punkteMax" class="points-history">${maxPunktzahlHTML(a)}</small>
 </div><div class="field">
     <span>Eriz</span>
     ${
@@ -4039,7 +3999,7 @@ ${a.geschlecht === "F" ? `
 </div>
 `}
 
-    ${tierBericht.linear ? '<div class="section linear-info"><h4>Lineare Beschreibung und Einstufung</h4><button type="button" class="linear-score linear-score-button" onclick="tierLinearRanglisteOeffnen()" aria-haspopup="dialog" aria-controls="tierLinearRankModal"><div><div class="linear-score-label">Gesamtnote</div><div class="linear-score-value">' + tierBericht.linear.gesamtnote + '</div></div><div class="linear-score-date">Beurteilung<br><strong>' + tierBericht.linear.datum + '</strong><br>Rangliste ansehen →</div></button>' +
+    ${tierBericht.linear ? '<div class="section linear-info"><h4>Lineare Beschreibung und Einstufung</h4><button type="button" class="linear-score linear-score-button" onclick="tierLinearRanglisteOeffnen()" aria-haspopup="dialog" aria-controls="tierLinearRankModal"><div><div class="linear-score-label">Gesamtnote</div><div class="linear-score-value">' + tierBericht.linear.gesamtnote + '</div><div class="linear-score-max">' + maxPunktzahlHTML(a, tierBericht.linear.datum).replace(' · ', '<br>') + '</div></div><div class="linear-score-date">Beurteilung<br><strong>' + tierBericht.linear.datum + '</strong><br>Rangliste ansehen →</div></button>' +
         '<div class="linear-variations">' + tierBericht.linear.varia.map(([label, wert]) => '<span><b>' + label + ':</b> ' + wert + '</span>').join('') + '</div>' +
         tierBericht.linear.bloecke.map(block => '<div class="linear-block"><h5>' + block.name + ' · Blocknote ' + block.note + '</h5><div class="linear-grid"><strong>Merkmal</strong><strong>Mass</strong><strong>Note</strong>' +
             block.merkmale.map(([name, mass, note]) => '<span>' + name + '</span><span>' + mass + '</span><span>' + note + '</span>').join('') + '</div></div>').join('') +
@@ -5224,6 +5184,55 @@ function escapeJournalHTML(text) {
         .replace(/'/g, "&#039;");
 }
 
+/* Lineare Beschreibung und Einstufung: Maximalpunktzahl je Kategorie
+   Männlich: nach Alter (ab 4 Monaten). Weiblich: nach Anzahl Ablammungen
+   (verschiedene Geburtsdaten der Nachkommen im Herdebuch). */
+function anzahlAblammungen(tier, stichtag) {
+    const id = String(tier?.id || "");
+    if (!id) return 0;
+    const tage = new Set();
+    const pruefe = (mutter, geb) => {
+        if (!geb || String(mutter || "").trim().split(/\s+/)[0] !== id) return;
+        if (stichtag && new Date(String(geb).slice(0, 10) + "T00:00:00") > stichtag) return;
+        tage.add(String(geb));
+    };
+    (animals || []).forEach(t => pruefe(t.mutter, t.geb));
+    (typeof sheepOnlineNachkommen !== "undefined" ? sheepOnlineNachkommen : []).forEach(t => pruefe(t.mutter, t.geb));
+    return tage.size;
+}
+
+function einstufungKategorie(tier, stichtag) {
+    if (!tier || !tier.geb) return null;
+    const geb = new Date(String(tier.geb).slice(0, 10) + "T00:00:00");
+    if (Number.isNaN(geb.getTime())) return null;
+    const heute = stichtag || new Date();
+    let monate = (heute.getFullYear() - geb.getFullYear()) * 12 + heute.getMonth() - geb.getMonth();
+    if (heute.getDate() < geb.getDate()) monate--;
+    if (monate < 4) return null;
+    const stufen = [
+        { kat: 1, max: 88 },
+        { kat: 2, max: 92 },
+        { kat: 3, max: 99 }
+    ];
+    if (String(tier.geschlecht).toUpperCase() === "M") {
+        return monate < 12 ? stufen[0] : (monate <= 24 ? stufen[1] : stufen[2]);
+    }
+    const n = anzahlAblammungen(tier, stichtag);
+    return n === 0 ? stufen[0] : (n <= 2 ? stufen[1] : stufen[2]);
+}
+
+function maxPunktzahlHTML(tier, datumText) {
+    // datumText: Beurteilungsdatum "TT.MM.JJJJ" -> Kategorie zum Zeitpunkt der Beurteilung
+    const m = String(datumText || "").match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+    const stichtag = m ? new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])) : null;
+    const k = einstufungKategorie(tier, stichtag);
+    if (!k) return "";
+    const weiblich = String(tier.geschlecht).toUpperCase() !== "M";
+    const n = weiblich ? anzahlAblammungen(tier, stichtag) : null;
+    const zusatz = weiblich ? ` · ${n} Ablammung${n === 1 ? "" : "en"}` : "";
+    return `Kategorie ${k.kat} · Max. ${k.max} Punkte${zusatz}`;
+}
+
 function punktVerlaufHTML(tier) {
     const id = String(tier?.id || "");
     const geburtsjahr = Number(String(tier?.geb || "").slice(0, 4));
@@ -5625,13 +5634,10 @@ document
                 });
 
 
-            historieNaechsteGeburt = true;
-            let error;
-            try {
-                ({ error } = await db
+            const { error } =
+                await db
                     .from("animals")
-                    .insert(supabaseDaten));
-            } finally { historieNaechsteGeburt = false; }
+                    .insert(supabaseDaten);
 
 
             if (error) {
