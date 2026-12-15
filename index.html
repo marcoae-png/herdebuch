@@ -144,7 +144,7 @@ header {
 /* Suche und Filter */
 .toolbar {
   display: grid;
-  grid-template-columns: minmax(220px, 1fr) repeat(2, minmax(150px, 220px)) auto;
+  grid-template-columns: minmax(220px, 1fr) repeat(2, minmax(150px, 220px)) auto auto;
   align-items: center;
   gap: 10px;
   width: 100%;
@@ -159,6 +159,21 @@ header {
   border: 0; border-radius: 8px; white-space: nowrap;
 }
 .toolbar button:hover { background: var(--green-800); }
+
+/* Historie */
+.hist-tools { display:flex; gap:8px; margin-bottom:10px; }
+.hist-tools select { flex:1; min-width:0; height:38px; padding:6px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; color:var(--ink); }
+.hist-list { max-height:58vh; overflow-y:auto; margin:0 -4px; padding:0 4px; }
+.hist-day { margin:14px 0 6px; color:var(--muted); font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:.04em; }
+.hist-item { padding:9px 10px; margin-bottom:6px; background:#f8faf6; border:1px solid var(--line); border-radius:8px; font-size:14px; }
+.hist-item .hist-head { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.hist-item .hist-zeit { margin-left:auto; color:var(--muted); font-size:12px; }
+.hist-badge { padding:1px 8px; border-radius:99px; font-size:12px; font-weight:700; color:#fff; background:var(--green-700); }
+.hist-badge.geaendert { background:#b7791f; }
+.hist-badge.geloescht { background:#b3261e; }
+.hist-item ul { margin:6px 0 0; padding-left:18px; color:#405244; font-size:13px; }
+.hist-item s { color:#8a6d6d; }
+.hist-leer { padding:18px 4px; color:var(--muted); text-align:center; }
 
 /* Tabelle */
 .table-wrap { width: 100%; max-height: 680px; overflow: auto; -webkit-overflow-scrolling: touch; }
@@ -1066,6 +1081,10 @@ button.detail-action.info-action { color: #fff; background: #72a96a; border: 1px
             Filter zurücksetzen
         </button>
 
+        <button type="button" onclick="historieOeffnen()" title="Was wurde geändert oder gelöscht?">
+            🕘 Historie
+        </button>
+
     </div>
 
 
@@ -1656,6 +1675,102 @@ async function fbNextId(table) {
 }
 const fbPlain = o => JSON.parse(JSON.stringify(o));
 
+/* =========================================================
+   HISTORIE – was wurde neu erfasst, geändert oder gelöscht
+   Protokolliert Tiere und Journal (Finanzen/Reservationen bewusst nicht).
+   Speicherort: Firebase (_meta/historie) + Kopie in diesem Browser.
+   ========================================================= */
+const HIST_TABELLEN = { animals: "Tier", tier_journal: "Journal" };
+const HIST_FELDER = { name:"Name", zeichen:"Zeichen", rasse:"Rasse", geb:"Geburt", geschlecht:"Geschlecht", punkte:"Punkte", vater:"Vater", mutter:"Mutter", eriz:"Eriz", gewicht40:"40-Tage-Gewicht", id:"Nr.", tier_id:"Tier", datum:"Datum", ereignis:"Ereignis", bemerkung:"Bemerkung" };
+const HIST_LOKAL_KEY = "herdebuch_historie_v1";
+function historieEintrag(tabelle, aktion, alt, neu) {
+    if (!HIST_TABELLEN[tabelle]) return null;
+    const ignor = new Set(["geaendert_am", "erstellt_am", "_key"]);
+    const basis = alt || neu || {};
+    const e = { ts: new Date().toISOString(), tabelle, aktion, id: String(basis.id != null ? basis.id : ""), label: "" };
+    if (tabelle === "animals") e.label = (basis.name ? basis.name + " · " : "") + (basis.id || "");
+    else e.label = (basis.ereignis || "Eintrag") + (basis.tier_id ? " · Tier " + basis.tier_id : "");
+    const wert = v => (v === undefined || v === null || v === "") ? null : String(v);
+    if (aktion === "geaendert") {
+        const diff = {};
+        Object.keys(neu).forEach(f => {
+            if (ignor.has(f)) return;
+            const a = wert(alt[f]), n = wert(neu[f]);
+            if (a !== n) diff[f] = { alt: a, neu: n };
+        });
+        if (!Object.keys(diff).length) return null;
+        e.aenderungen = diff;
+    } else {
+        const snap = {};
+        Object.keys(basis).forEach(f => { if (!ignor.has(f) && wert(basis[f]) !== null) snap[f] = wert(basis[f]); });
+        e.daten = snap;
+    }
+    return e;
+}
+function historieSchreiben(liste) {
+    const eintraege = (liste || []).filter(Boolean);
+    if (!eintraege.length) return;
+    try {
+        const lokal = JSON.parse(localStorage.getItem(HIST_LOKAL_KEY) || "[]");
+        localStorage.setItem(HIST_LOKAL_KEY, JSON.stringify(lokal.concat(eintraege).slice(-300)));
+    } catch (e) { /* ohne lokalen Speicher weiter */ }
+    try {
+        const ref = fbDb.ref("_meta/historie");
+        eintraege.forEach(e => { Promise.resolve(ref.push(fbPlain(e))).catch(err => console.warn("Historie nicht gespeichert:", err)); });
+    } catch (e) { console.warn("Historie nicht gespeichert:", e); }
+}
+async function historieLaden() {
+    try {
+        const snap = await fbMitTimeout(fbDb.ref("_meta/historie").orderByKey().limitToLast(500).get(), 7000, "Zeitüberschreitung");
+        const rows = [];
+        snap.forEach(c => { const v = c.val(); if (v && typeof v === "object") rows.push(v); });
+        if (rows.length) return { rows, quelle: "Firebase" };
+    } catch (e) { console.warn("Historie laden:", e); }
+    try { return { rows: JSON.parse(localStorage.getItem(HIST_LOKAL_KEY) || "[]"), quelle: "dieses Gerät" }; }
+    catch (e) { return { rows: [], quelle: "dieses Gerät" }; }
+}
+function historieEsc(t) { return String(t == null ? "" : t).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c])); }
+let historieDaten = [];
+function historieZeichnen() {
+    const filter = document.getElementById("historieFilter").value;
+    const box = document.getElementById("historieListe");
+    const liste = historieDaten.filter(e => !filter || e.aktion === filter).slice().sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
+    if (!liste.length) { box.innerHTML = '<div class="hist-leer">Noch keine Einträge.</div>'; return; }
+    const badge = { neu: "Neu", geaendert: "Geändert", geloescht: "Gelöscht" };
+    const feld = f => HIST_FELDER[f] || f;
+    let tag = "", html = "";
+    liste.forEach(e => {
+        const d = new Date(e.ts);
+        const tagText = d.toLocaleDateString("de-CH", { weekday: "long", day: "2-digit", month: "long", year: "numeric" });
+        if (tagText !== tag) { tag = tagText; html += '<div class="hist-day">' + historieEsc(tagText) + '</div>'; }
+        let detail = "";
+        if (e.aktion === "geaendert" && e.aenderungen) {
+            detail = "<ul>" + Object.keys(e.aenderungen).map(f => {
+                const c = e.aenderungen[f];
+                return "<li><b>" + historieEsc(feld(f)) + ":</b> <s>" + historieEsc(c.alt == null ? "leer" : c.alt) + "</s> → " + historieEsc(c.neu == null ? "leer" : c.neu) + "</li>";
+            }).join("") + "</ul>";
+        } else if (e.daten) {
+            detail = "<ul>" + Object.keys(e.daten).map(f => "<li><b>" + historieEsc(feld(f)) + ":</b> " + historieEsc(e.daten[f]) + "</li>").join("") + "</ul>";
+        }
+        html += '<div class="hist-item"><div class="hist-head"><span class="hist-badge ' + historieEsc(e.aktion) + '">' + historieEsc(badge[e.aktion] || e.aktion) + '</span><strong>' + historieEsc(e.label) + '</strong><span class="hist-zeit">' + historieEsc(HIST_TABELLEN[e.tabelle] || "") + " · " + d.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + '</span></div>' + detail + '</div>';
+    });
+    box.innerHTML = html;
+}
+async function historieOeffnen() {
+    let modal = document.getElementById("historieModal");
+    if (!modal) {
+        document.body.insertAdjacentHTML("beforeend", '<div id="historieModal" class="modal" role="dialog" aria-modal="true" aria-labelledby="historieTitel" onclick="if(event.target===this)historieSchliessen()"><div class="modal-box"><div class="info-modal-head"><h2 id="historieTitel">Historie</h2><button type="button" class="info-modal-close" aria-label="Historie schliessen" onclick="historieSchliessen()">×</button></div><div class="hist-tools"><select id="historieFilter" onchange="historieZeichnen()"><option value="">Alles</option><option value="neu">Nur neu erfasst</option><option value="geaendert">Nur geändert</option><option value="geloescht">Nur gelöscht</option></select></div><p class="rearing-note" id="historieQuelle"></p><div id="historieListe" class="hist-list"></div></div></div>');
+        modal = document.getElementById("historieModal");
+    }
+    modal.classList.add("show");
+    document.getElementById("historieListe").innerHTML = '<div class="hist-leer">Lade …</div>';
+    const res = await historieLaden();
+    historieDaten = res.rows;
+    document.getElementById("historieQuelle").textContent = "Tiere und Journal · gespeichert auf: " + res.quelle + " · die letzten " + res.rows.length + " Einträge";
+    historieZeichnen();
+}
+function historieSchliessen() { const m = document.getElementById("historieModal"); if (m) m.classList.remove("show"); }
+
 class FbQuery {
     constructor(table) {
         this.table = table; this.op = "select"; this.filters = []; this.orders = [];
@@ -1714,7 +1829,7 @@ class FbQuery {
             const items = Array.isArray(this.payload) ? this.payload : [this.payload];
             const auto = FB_AUTO_ID.has(t);
             const existing = new Map((await fbLade(t)).map(r => [r._key, r]));
-            const updates = {}, out = [];
+            const updates = {}, out = [], protokoll = [];
             for (const item of items) {
                 const rec = fbPlain(item);
                 if (auto) { if (rec.id == null) rec.id = await fbNextId(t); }
@@ -1727,32 +1842,36 @@ class FbQuery {
                 }
                 if (old) {
                     if (schema.includes("geaendert_am")) rec.geaendert_am = now;
+                    protokoll.push(historieEintrag(t, "geaendert", old, rec));
                     Object.keys(rec).forEach(f => { updates[key + "/" + f] = rec[f]; });
                     out.push(fbNorm(t, Object.assign({}, old, rec)));
                 } else {
                     if (schema.includes("erstellt_am") && !rec.erstellt_am) rec.erstellt_am = now;
                     if (schema.includes("geaendert_am") && !rec.geaendert_am) rec.geaendert_am = now;
                     updates[key] = rec;
+                    protokoll.push(historieEintrag(t, "neu", null, rec));
                     out.push(fbNorm(t, rec));
                 }
                 existing.set(key, rec);
             }
             await ref.update(updates);
+            historieSchreiben(protokoll);
             return this._result(this.returning ? out : []);
         }
         const hits = this._match(await fbLade(t));
-        const updates = {}, out = [];
+        const updates = {}, out = [], protokoll = [];
         if (this.op === "update") {
             const patch = fbPlain(this.payload);
             if (schema.includes("geaendert_am")) patch.geaendert_am = now;
             hits.forEach(r => {
+                protokoll.push(historieEintrag(t, "geaendert", r, patch));
                 Object.keys(patch).forEach(f => { updates[r._key + "/" + f] = patch[f]; });
                 out.push(fbNorm(t, Object.assign({}, r, patch)));
             });
         } else { /* delete */
-            hits.forEach(r => { updates[r._key] = null; out.push(fbNorm(t, r)); });
+            hits.forEach(r => { protokoll.push(historieEintrag(t, "geloescht", r, null)); updates[r._key] = null; out.push(fbNorm(t, r)); });
         }
-        if (hits.length) await ref.update(updates);
+        if (hits.length) { await ref.update(updates); historieSchreiben(protokoll); }
         return this._result(this.returning ? out : []);
     }
 }
@@ -4738,14 +4857,33 @@ async function journalEintragHinzufuegen(tierId) {
 
     let punktSatz = null;
     if (ereignis === "Punktierung") {
-        const treffer = bemerkung.replace(/[^1-6]/g, "").match(/^([1-6])([1-6])([1-6])$/);
+        const treffer = bemerkung.match(/^([1-6])([1-6])([1-6])$/);
         if (!treffer) {
             alert("Bitte genau drei Punktwerte von 1 bis 6 eingeben, z. B. 444 oder 555.");
             return;
         }
         punktSatz = `${treffer[1]}/${treffer[2]}/${treffer[3]}`;
-        // Im Journal mit Alter speichern, z. B. "Jährig · 4/4/4"
-        bemerkung = punktierungsBemerkungErstellen(tierId, punktSatz, datum);
+
+        try {
+            const { error } = await db
+                .from("animals")
+                .update({ punkte: punktSatz })
+                .eq("id", String(tierId));
+
+            if (error) throw error;
+
+            const tier = animals.find(t => String(t.id) === String(tierId));
+            if (tier) tier.punkte = punktSatz;
+            const punkteAnzeige = document.getElementById("editPunkte");
+            if (punkteAnzeige) punkteAnzeige.textContent = punktSatz;
+            document.getElementById("journalBemerkung").value = "";
+            document.getElementById("journalDatum").value = "";
+            render();
+        } catch (fehler) {
+            console.error("Aktuelle Punkte konnten nicht aktualisiert werden:", fehler);
+            alert("Die Punkte konnten nicht aktualisiert werden.\n\n" + (fehler.message || "Unbekannter Fehler"));
+        }
+        return;
     }
 
 
@@ -4798,26 +4936,6 @@ async function journalEintragHinzufuegen(tierId) {
             "Journal-Eintrag online gespeichert:",
             data
         );
-
-        if (punktSatz) {
-            const { data: aktualisiert, error: punkteFehler } = await db
-                .from("animals")
-                .update({ punkte: punktSatz })
-                .eq("id", String(tierId))
-                .select("id");
-
-            if (punkteFehler || !aktualisiert || aktualisiert.length === 0) {
-                console.error("Aktuelle Punkte konnten nicht aktualisiert werden:", punkteFehler);
-                alert("Die Punktierung wurde im Journal gespeichert, aber die aktuellen Punkte beim Tier konnten nicht aktualisiert werden.\n\n" +
-                    (punkteFehler?.message || "Kein Tier mit dieser Nummer gefunden oder keine Schreibberechtigung."));
-            } else {
-                const tierP = animals.find(t => String(t.id) === String(tierId));
-                if (tierP) tierP.punkte = punktSatz;
-                const punkteAnzeige = document.getElementById("editPunkte");
-                if (punkteAnzeige) punkteAnzeige.textContent = punktSatz;
-                try { render(); } catch (e) { console.error(e); }
-            }
-        }
 
         document.getElementById(
             "journalBemerkung"
