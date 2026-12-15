@@ -1699,12 +1699,19 @@ function historieEintrag(tabelle, aktion, alt, neu) {
     const e = { ts: new Date().toISOString(), tabelle, aktion, id: String(basis.id != null ? basis.id : ""), label: "" };
     if (tabelle === "animals") e.label = (basis.name ? basis.name + " · " : "") + (basis.id || "");
     else e.label = (basis.ereignis || "Eintrag") + (basis.tier_id ? " · Tier " + basis.tier_id : "");
-    const wert = v => (v === undefined || v === null || v === "") ? null : String(v);
+    const wert = v => {
+        if (v === undefined || v === null) return null;
+        let t = String(v).trim().replace(/\s+/g, " ");
+        if (t === "") return null;
+        if (/^-?\d+([.,]\d+)?$/.test(t)) t = String(Number(t.replace(",", ".")));
+        return t;
+    };
+    const punkteNorm = (f, x) => (f === "punkte" && x !== null) ? x.replace(/^\.+/, "") : x;
     if (aktion === "geaendert") {
         const diff = {};
         Object.keys(neu).forEach(f => {
             if (ignor.has(f)) return;
-            const a = wert(alt[f]), n = wert(neu[f]);
+            const a = punkteNorm(f, wert(alt[f])), n = punkteNorm(f, wert(neu[f]));
             if (a !== n) diff[f] = { alt: a, neu: n };
         });
         if (!Object.keys(diff).length) return null;
@@ -1761,10 +1768,7 @@ function historieZeichnen() {
     const filter = document.getElementById("historieFilter").value;
     const box = document.getElementById("historieListe");
     const liste = historieDaten.filter(e => !filter || e.aktion === filter).slice().sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
-    const erster = historieDaten.reduce((m, e) => (!m || String(e.ts) < m) ? String(e.ts) : m, "");
-    const frueher = (filter && filter !== "geaendert") ? [] : animals.filter(a => a.geaendert_am && (!erster || String(a.geaendert_am) < erster)).slice().sort((a, b) => String(b.geaendert_am).localeCompare(String(a.geaendert_am))).slice(0, 40);
-    const frueherHtml = frueher.length ? '<div class="hist-day">Frühere Änderungen (nur Zeitpunkt bekannt, ohne Details)</div>' + frueher.map(a => '<div class="hist-item"><div class="hist-head"><span class="hist-badge geaendert">Geändert</span><strong>' + historieEsc((a.name ? a.name + " · " : "") + a.id) + '</strong><span class="hist-zeit">' + historieEsc(new Date(a.geaendert_am).toLocaleString("de-CH", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })) + '</span></div></div>').join("") : "";
-    if (!liste.length) { box.innerHTML = '<div class="hist-leer">Seit dem Einbau der Historie wurde noch nichts geändert, gelöscht oder neu erfasst. Neue Einträge erscheinen hier automatisch.</div>' + frueherHtml; return; }
+    if (!liste.length) { box.innerHTML = '<div class="hist-leer">Seit dem Einbau der Historie wurde noch nichts geändert, gelöscht oder neu erfasst. Neue Einträge erscheinen hier automatisch.</div>'; return; }
     const badge = { neu: "Neu", geaendert: "Geändert", geloescht: "Gelöscht" };
     const feld = f => HIST_FELDER[f] || f;
     let tag = "", html = "";
@@ -1783,7 +1787,7 @@ function historieZeichnen() {
         }
         html += '<div class="hist-item"><div class="hist-head"><span class="hist-badge ' + historieEsc(e.aktion) + '">' + historieEsc(badge[e.aktion] || e.aktion) + '</span><strong>' + historieEsc(e.label) + '</strong>' + (e.grund ? '<span class="hist-grund">' + historieEsc(e.grund) + '</span>' : '') + '<span class="hist-zeit">' + historieEsc(HIST_TABELLEN[e.tabelle] || "") + " · " + d.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + '</span></div>' + detail + '</div>';
     });
-    box.innerHTML = html + frueherHtml;
+    box.innerHTML = html;
 }
 async function historieOeffnen() {
     let modal = document.getElementById("historieModal");
