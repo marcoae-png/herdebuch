@@ -1716,7 +1716,7 @@ function historieSchreiben(liste) {
     } catch (e) { /* ohne lokalen Speicher weiter */ }
     try {
         const ref = fbDb.ref("_meta/historie");
-        eintraege.forEach(e => { Promise.resolve(ref.push(fbPlain(e))).catch(err => console.warn("Historie nicht gespeichert:", err)); });
+        eintraege.forEach(e => { Promise.resolve(ref.push(fbPlain(e))).catch(err => { historieFehler = err && err.message ? err.message : String(err); console.warn("Historie nicht gespeichert:", err); }); });
     } catch (e) { console.warn("Historie nicht gespeichert:", e); }
 }
 async function historieLaden() {
@@ -1731,11 +1731,15 @@ async function historieLaden() {
 }
 function historieEsc(t) { return String(t == null ? "" : t).replace(/[&<>"']/g, c => ({ "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[c])); }
 let historieDaten = [];
+let historieFehler = "";
 function historieZeichnen() {
     const filter = document.getElementById("historieFilter").value;
     const box = document.getElementById("historieListe");
     const liste = historieDaten.filter(e => !filter || e.aktion === filter).slice().sort((a, b) => String(b.ts).localeCompare(String(a.ts)));
-    if (!liste.length) { box.innerHTML = '<div class="hist-leer">Noch keine Einträge.</div>'; return; }
+    const erster = historieDaten.reduce((m, e) => (!m || String(e.ts) < m) ? String(e.ts) : m, "");
+    const frueher = (filter && filter !== "geaendert") ? [] : animals.filter(a => a.geaendert_am && (!erster || String(a.geaendert_am) < erster)).slice().sort((a, b) => String(b.geaendert_am).localeCompare(String(a.geaendert_am))).slice(0, 40);
+    const frueherHtml = frueher.length ? '<div class="hist-day">Frühere Änderungen (nur Zeitpunkt bekannt, ohne Details)</div>' + frueher.map(a => '<div class="hist-item"><div class="hist-head"><span class="hist-badge geaendert">Geändert</span><strong>' + historieEsc((a.name ? a.name + " · " : "") + a.id) + '</strong><span class="hist-zeit">' + historieEsc(new Date(a.geaendert_am).toLocaleString("de-CH", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })) + '</span></div></div>').join("") : "";
+    if (!liste.length) { box.innerHTML = '<div class="hist-leer">Seit dem Einbau der Historie wurde noch nichts geändert, gelöscht oder neu erfasst. Neue Einträge erscheinen hier automatisch.</div>' + frueherHtml; return; }
     const badge = { neu: "Neu", geaendert: "Geändert", geloescht: "Gelöscht" };
     const feld = f => HIST_FELDER[f] || f;
     let tag = "", html = "";
@@ -1754,7 +1758,7 @@ function historieZeichnen() {
         }
         html += '<div class="hist-item"><div class="hist-head"><span class="hist-badge ' + historieEsc(e.aktion) + '">' + historieEsc(badge[e.aktion] || e.aktion) + '</span><strong>' + historieEsc(e.label) + '</strong><span class="hist-zeit">' + historieEsc(HIST_TABELLEN[e.tabelle] || "") + " · " + d.toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + '</span></div>' + detail + '</div>';
     });
-    box.innerHTML = html;
+    box.innerHTML = html + frueherHtml;
 }
 async function historieOeffnen() {
     let modal = document.getElementById("historieModal");
@@ -1766,7 +1770,7 @@ async function historieOeffnen() {
     document.getElementById("historieListe").innerHTML = '<div class="hist-leer">Lade …</div>';
     const res = await historieLaden();
     historieDaten = res.rows;
-    document.getElementById("historieQuelle").textContent = "Tiere und Journal · gespeichert auf: " + res.quelle + " · die letzten " + res.rows.length + " Einträge";
+    document.getElementById("historieQuelle").textContent = "Tiere und Journal · gespeichert auf: " + res.quelle + " · " + res.rows.length + " Einträge" + (historieFehler ? " · ⚠ Firebase hat das Speichern abgelehnt (" + historieFehler + "), Einträge bleiben nur auf diesem Gerät" : "");
     historieZeichnen();
 }
 function historieSchliessen() { const m = document.getElementById("historieModal"); if (m) m.classList.remove("show"); }
@@ -3057,7 +3061,7 @@ function renderYears() {
 }
    
 
-function filtered(){let q=document.getElementById('search').value.toLowerCase(),sex=document.getElementById('sexFilter').value,yr=document.getElementById('yearFilter').value;return animals.filter(a=>(!q||[a.id,a.name,a.vater,a.mutter,a.zeichen].join(' ').toLowerCase().includes(q))&&(!sex||a.geschlecht==sex)&&(!yr||a.geb.startsWith(yr)))}function render(){renderYears();let l=filtered();document.getElementById('animalBody').innerHTML=l.map(a=>`<tr class="${String(selectedId) === String(a.id) ? 'selected' : ''}" onclick="selectAnimal('${a.id}')"><td class="link">${a.id}</td><td>${a.zeichen}</td><td><b>${a.name}</b></td><td>${a.rasse}</td>
+function filtered(){let q=document.getElementById('search').value.toLowerCase(),sex=document.getElementById('sexFilter').value,yr=document.getElementById('yearFilter').value;return animals.filter(a=>(!q||String(a.id||'').toLowerCase().startsWith(q)||String(a.name||'').toLowerCase().startsWith(q)||(q.length>=3&&[a.id,a.name,a.vater,a.mutter,a.zeichen].join(' ').toLowerCase().includes(q)))&&(!sex||a.geschlecht==sex)&&(!yr||a.geb.startsWith(yr)))}function render(){renderYears();let l=filtered();document.getElementById('animalBody').innerHTML=l.map(a=>`<tr class="${String(selectedId) === String(a.id) ? 'selected' : ''}" onclick="selectAnimal('${a.id}')"><td class="link">${a.id}</td><td>${a.zeichen}</td><td><b>${a.name}</b></td><td>${a.rasse}</td>
 <td>${fmt(a.geb)}</td><td>${age(a.geb)}</td>
 
 <td>${a.geschlecht}</td><td>${a.punkte||'-'}</td><td>${parent(a.vater)}</td><td>${parent(a.mutter)}</td>
@@ -6063,7 +6067,8 @@ async function tiereAusSupabaseLaden() {
         geschlecht: a.geschlecht || "",
         vater: a.vater || "",
         mutter: a.mutter || "",
-        gewicht40: a.gewicht40 ?? ""
+        gewicht40: a.gewicht40 ?? "",
+        geaendert_am: a.geaendert_am || a.erstellt_am || ""
     })).filter(a => !nurAbstammungsIDs.has(String(a.id)));
     animals = geburtsgewichteAufBestandAnwenden(sheepOnlineStammdatenAufBestandAnwenden(animals));
     
