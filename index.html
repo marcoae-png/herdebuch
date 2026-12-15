@@ -5235,6 +5235,9 @@ function punktVerlaufHTML(tier) {
 /* Vorschlag für die Orig.-Nr. der Lämmer: nächste freie Nummer von CH21225446 bis CH21225498 */
 const OHRMARKE_VON = 21225446, OHRMARKE_BIS = 21225498;
 function ohrmarkenVorschlaege(anzahl) {
+    return ohrmarkenFrei().slice(0, anzahl);
+}
+function ohrmarkenFrei() {
     const belegt = new Set();
     (animals || []).forEach(t => {
         [t.id, t.vater, t.mutter].forEach(w => {
@@ -5243,10 +5246,35 @@ function ohrmarkenVorschlaege(anzahl) {
         });
     });
     const res = [];
-    for (let n = OHRMARKE_VON; n <= OHRMARKE_BIS && res.length < anzahl; n++) {
+    for (let n = OHRMARKE_VON; n <= OHRMARKE_BIS; n++) {
         if (!belegt.has(n)) res.push(String(n).slice(0, 4) + "." + String(n).slice(4));
     }
     return res;
+}
+function ohrmarkeSelectOptionen(frei, gewaehlt) {
+    return frei.map(n => '<option value="' + n + '"' + (n === gewaehlt ? ' selected' : '') + '>' + n + ' (CH' + n.replace('.', '') + ')</option>').join('') +
+        '<option value="__andere__">Andere Nummer eingeben …</option>';
+}
+function ohrmarkenAbgleichen() {
+    const selects = Array.from(document.querySelectorAll('select[name^="lamb_id_"]'));
+    const gewaehlt = selects.map(x => x.value);
+    selects.forEach((sel, idx) => {
+        Array.from(sel.options).forEach(o => {
+            o.disabled = o.value !== '__andere__' && gewaehlt.some((w, j) => j !== idx && w === o.value);
+        });
+    });
+}
+function ohrmarkeAuswahlGeaendert(sel) {
+    if (sel.value === '__andere__') {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.name = sel.name;
+        input.required = true;
+        input.placeholder = 'z. B. 2122.5499';
+        sel.replaceWith(input);
+        input.focus();
+    }
+    ohrmarkenAbgleichen();
 }
 function buildLambFields() {
 
@@ -5260,7 +5288,7 @@ function buildLambFields() {
     if (!container) return;
 
     container.innerHTML = '';
-    const vorschlaege = ohrmarkenVorschlaege(count);
+    const frei = ohrmarkenFrei();
 
     for (let i = 1; i <= count; i++) {
 
@@ -5277,8 +5305,9 @@ function buildLambFields() {
 
                 '<label>' +
                     'Orig.-Nr.' +
-                    '<input type="text" ' +
-                    'name="lamb_id_' + i + '" value="' + (vorschlaege[i - 1] || '') + '" required>' +
+                    (frei.length
+                        ? '<select name="lamb_id_' + i + '" required onchange="ohrmarkeAuswahlGeaendert(this)">' + ohrmarkeSelectOptionen(frei, frei[i - 1]) + '</select>'
+                        : '<input type="text" name="lamb_id_' + i + '" required>') +
                 '</label>' +
 
                 '<label>' +
@@ -5319,6 +5348,7 @@ function buildLambFields() {
 
         container.appendChild(box);
     }
+    ohrmarkenAbgleichen();
 }
 
 
