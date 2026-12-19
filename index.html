@@ -5043,6 +5043,30 @@ toastMeldung(
 
 
 
+/* Fehlermeldungen sichtbar machen: alert() wird in Vorschau-/In-App-Browsern
+   (z. B. auf dem Handy) stillschweigend unterdrückt. Darum Meldung zusätzlich
+   als Banner in der Seite anzeigen (Antippen schliesst es). */
+(function () {
+    const nativ = window.alert ? window.alert.bind(window) : null;
+    window.alert = function (text) {
+        try {
+            let b = document.getElementById("meldungBanner");
+            if (!b) {
+                b = document.createElement("div");
+                b.id = "meldungBanner";
+                b.style.cssText = "position:fixed;left:8px;right:8px;top:8px;z-index:100000;padding:14px 16px;background:#b3261e;color:#fff;font:600 15px/1.4 sans-serif;border-radius:10px;box-shadow:0 4px 15px rgba(0,0,0,.35);white-space:pre-line;max-height:60vh;overflow:auto";
+                b.onclick = () => b.remove();
+                document.body.appendChild(b);
+            }
+            b.textContent = String(text) + "\n\n(Antippen zum Schliessen)";
+            clearTimeout(b._t);
+            b._t = setTimeout(() => b.remove(), 15000);
+        } catch (e) {
+            if (nativ) nativ(text);
+        }
+    };
+})();
+
 function toastMeldung(text) {
     let toast = document.getElementById("toastMeldung");
 
