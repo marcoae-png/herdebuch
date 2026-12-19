@@ -1665,10 +1665,54 @@ async function fbLadeRest(table) {
         return rows;
     } finally { clearTimeout(timer); }
 }
+/* Merker: Echtzeitverbindung (SDK) funktioniert auf diesem Gerät nicht -> alles direkt per HTTPS */
+let fbSdkAus = false;
+async function fbRestFetch(pfad, opts, extraQuery) {
+    const q = [];
+    try {
+        const u = firebase.auth().currentUser;
+        if (u) q.push("auth=" + encodeURIComponent(await u.getIdToken()));
+    } catch (e) { /* ohne Anmeldung weiter */ }
+    if (extraQuery) q.push(extraQuery);
+    const url = FIREBASE_CONFIG.databaseURL.replace(/\/$/, "") + "/" + pfad + ".json" + (q.length ? "?" + q.join("&") : "");
+    const ctrl = typeof AbortController === "function" ? new AbortController() : null;
+    const timer = setTimeout(() => ctrl && ctrl.abort(), 10000);
+    try {
+        const res = await fetch(url, Object.assign({}, opts || {}, ctrl ? { signal: ctrl.signal } : {}));
+        if (!res.ok) {
+            const d = await res.json().catch(() => null);
+            throw new Error((d && d.error) || ("HTTP " + res.status));
+        }
+        return res;
+    } finally { clearTimeout(timer); }
+}
+async function fbRestUpdate(pfad, updates) {
+    await fbRestFetch(pfad, { method: "PATCH", body: JSON.stringify(updates) });
+}
+async function fbRestNextId(table) {
+    const cur = Number(await (await fbRestFetch("_meta/seq/" + table)).json()) || 0;
+    await fbRestFetch("_meta/seq/" + table, { method: "PUT", body: JSON.stringify(cur + 1) });
+    return cur + 1;
+}
+/* Schreiben: zuerst Echtzeitverbindung (mit Zeitlimit), sonst direkt per HTTPS */
+async function fbSchreibe(sdkFn, restFn) {
+    if (!fbSdkAus) {
+        try {
+            return await fbMitTimeout(Promise.resolve().then(sdkFn), 6000, "Firebase antwortet nicht (Echtzeitverbindung).");
+        } catch (e) {
+            if (e && e.code === "PERMISSION_DENIED") throw e;
+            console.warn("Firebase-SDK-Schreiben fehlgeschlagen, wechsle auf HTTPS:", e);
+            fbSdkAus = true;
+        }
+    }
+    return restFn();
+}
 async function fbLade(table) {
+    if (fbSdkAus) return fbLadeRest(table);
     try {
         return await fbMitTimeout(fbLadeSdk(table), 7000, "Firebase antwortet nicht (Echtzeitverbindung).");
     } catch (sdkFehler) {
+        fbSdkAus = true;
         console.warn("Firebase-SDK-Laden fehlgeschlagen, versuche REST:", table, sdkFehler);
         try {
             return await fbLadeRest(table);
@@ -1692,8 +1736,10 @@ function fbCmp(a, b) {
     return a < b ? -1 : a > b ? 1 : 0;
 }
 async function fbNextId(table) {
-    const res = await fbDb.ref("_meta/seq/" + table).transaction(c => (Number(c) || 0) + 1);
-    return res.snapshot.val();
+    return fbSchreibe(
+        async () => (await fbDb.ref("_meta/seq/" + table).transaction(c => (Number(c) || 0) + 1)).snapshot.val(),
+        () => fbRestNextId(table)
+    );
 }
 const fbPlain = o => JSON.parse(JSON.stringify(o));
 
@@ -1747,14 +1793,32 @@ function historieSchreiben(liste) {
     } catch (e) { /* ohne lokalen Speicher weiter */ }
     try {
         const ref = fbDb.ref("_meta/historie");
-        eintraege.forEach(e => { Promise.resolve(ref.push(fbPlain(e))).catch(err => { historieFehler = err && err.message ? err.message : String(err); console.warn("Historie nicht gespeichert:", err); }); });
+        eintraege.forEach(e => {
+            const daten = fbPlain(e);
+            const rest = () => fbRestFetch("_meta/historie", { method: "POST", body: JSON.stringify(daten) });
+            const sdk = () => fbMitTimeout(Promise.resolve(ref.push(daten)), 6000, "Zeitüberschreitung").catch(() => { fbSdkAus = true; return rest(); });
+            (fbSdkAus ? rest() : sdk()).catch(err => { historieFehler = err && err.message ? err.message : String(err); console.warn("Historie nicht gespeichert:", err); }); });
     } catch (e) { console.warn("Historie nicht gespeichert:", e); }
 }
 async function historieLaden() {
+    const viaRest = async () => {
+        const res = await fbRestFetch("_meta/historie", null, "orderBy=" + encodeURIComponent('"$key"') + "&limitToLast=500");
+        const d = await res.json();
+        return Object.keys(d || {}).sort().map(k => d[k]).filter(v => v && typeof v === "object");
+    };
     try {
-        const snap = await fbMitTimeout(fbDb.ref("_meta/historie").orderByKey().limitToLast(500).get(), 7000, "Zeitüberschreitung");
-        const rows = [];
-        snap.forEach(c => { const v = c.val(); if (v && typeof v === "object") rows.push(v); });
+        let rows = [];
+        if (fbSdkAus) rows = await viaRest();
+        else {
+            try {
+                const snap = await fbMitTimeout(fbDb.ref("_meta/historie").orderByKey().limitToLast(500).get(), 7000, "Zeitüberschreitung");
+                snap.forEach(c => { const v = c.val(); if (v && typeof v === "object") rows.push(v); });
+            } catch (e) {
+                console.warn("Historie laden (SDK), versuche HTTPS:", e);
+                fbSdkAus = true;
+                rows = await viaRest();
+            }
+        }
         if (rows.length) return { rows, quelle: "Firebase" };
     } catch (e) { console.warn("Historie laden:", e); }
     try { return { rows: JSON.parse(localStorage.getItem(HIST_LOKAL_KEY) || "[]"), quelle: "dieses Gerät" }; }
@@ -1901,7 +1965,7 @@ class FbQuery {
                 }
                 existing.set(key, rec);
             }
-            await ref.update(updates);
+            await fbSchreibe(() => ref.update(updates), () => fbRestUpdate(t, updates));
             historieSchreiben(protokoll);
             return this._result(this.returning ? out : []);
         }
@@ -1918,7 +1982,7 @@ class FbQuery {
         } else { /* delete */
             hits.forEach(r => { protokoll.push(historieEintrag(t, "geloescht", r, null)); updates[r._key] = null; out.push(fbNorm(t, r)); });
         }
-        if (hits.length) { await ref.update(updates); historieSchreiben(protokoll); }
+        if (hits.length) { await fbSchreibe(() => ref.update(updates), () => fbRestUpdate(t, updates)); historieSchreiben(protokoll); }
         return this._result(this.returning ? out : []);
     }
 }
